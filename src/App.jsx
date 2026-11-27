@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import {
   STORAGE_KEYS,
   INITIAL_MENUS,
@@ -12,6 +12,23 @@ import {
 } from './data/seedData'
 import { migrateVouchers, migrateOrders, migrateStamps } from './utils/migrations'
 import { sendWebhookNotification } from './utils/webhook'
+import {
+  fetchAndSeedAll,
+  subscribeToChillTeaTables,
+  upsertProductToSupabase,
+  deleteProductFromSupabase,
+  updateProductSoldOutInSupabase,
+  upsertToppingToSupabase,
+  deleteToppingFromSupabase,
+  updateToppingAvailableInSupabase,
+  upsertVoucherToSupabase,
+  deleteVoucherFromSupabase,
+  updateVoucherActiveInSupabase,
+  createOrderInSupabase,
+  updateOrderStatusInSupabase,
+  deleteOrderFromSupabase,
+  reseedAllInSupabase,
+} from './lib/supabaseDb'
 import {
   useLocalStorageData,
   generateReceiptNumber,
@@ -61,6 +78,37 @@ export default function App() {
   const [isAdminUnlocked, setIsAdminUnlocked] = useState(false)
   const [trackingQuery, setTrackingQuery] = useState('')
   const [toast, setToast] = useState(null)
+
+  // Initial Sync & Auto-Seed with Supabase + Realtime Subscription
+  useEffect(() => {
+    let active = true
+
+    const initSupabase = async () => {
+      const result = await fetchAndSeedAll()
+      if (!active || !result.connected) return
+
+      if (result.products) setMenus(result.products)
+      if (result.toppings) setToppings(result.toppings)
+      if (result.vouchers) setVouchers(result.vouchers)
+      if (result.orders && result.orders.length > 0) {
+        setOrders(result.orders)
+      }
+    }
+
+    void initSupabase()
+
+    const unsubscribe = subscribeToChillTeaTables({
+      onProducts: (data) => active && setMenus(data),
+      onToppings: (data) => active && setToppings(data),
+      onVouchers: (data) => active && setVouchers(data),
+      onOrders: (data) => active && setOrders(data),
+    })
+
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [setMenus, setToppings, setVouchers, setOrders])
 
   const showToast = (message) => {
     setToast(message)
@@ -157,6 +205,7 @@ export default function App() {
 
     setOrders((prev) => [newOrder, ...prev])
     setRecentReceipts((prev) => [receiptNumber, ...prev.filter((r) => r !== receiptNumber)].slice(0, 10))
+    void createOrderInSupabase(newOrder)
     void sendWebhookNotification(webhookConfig, 'order.created', newOrder)
 
     setCart([])
@@ -201,6 +250,7 @@ export default function App() {
       prev.map((order) => (order.id === orderId ? updatedOrder : order)),
     )
 
+    void updateOrderStatusInSupabase(orderId, updatedOrder.status, updatedOrder.stampsAwarded)
     void sendWebhookNotification(webhookConfig, 'order.status_updated', updatedOrder)
 
     if (shouldAward && phone && cups > 0) {
@@ -273,22 +323,28 @@ export default function App() {
         ? prev.map((v) => (v.id === voucherData.id ? voucherData : v))
         : [...prev, voucherData]
     })
+    void upsertVoucherToSupabase(voucherData)
     showToast(`Voucher ${voucherData.code} berhasil disimpan`)
   }
 
   const handleDeleteVoucher = (voucherId) => {
     setVouchers((prev) => prev.filter((v) => v.id !== voucherId))
+    void deleteVoucherFromSupabase(voucherId)
     showToast('Voucher berhasil dihapus')
   }
 
   const handleToggleVoucher = (voucherId) => {
+    const target = vouchers.find((v) => v.id === voucherId)
+    const nextActive = target ? target.active === false : true
     setVouchers((prev) =>
-      prev.map((v) => (v.id === voucherId ? { ...v, active: v.active === false } : v)),
+      prev.map((v) => (v.id === voucherId ? { ...v, active: nextActive } : v)),
     )
+    void updateVoucherActiveInSupabase(voucherId, nextActive)
   }
 
   const handleDeleteOrder = (orderId) => {
     setOrders((prev) => prev.filter((order) => order.id !== orderId))
+    void deleteOrderFromSupabase(orderId)
     showToast('Pesanan dihapus dari daftar')
   }
 
@@ -301,18 +357,23 @@ export default function App() {
       }
       return [menuData, ...prev]
     })
+    void upsertProductToSupabase(menuData)
     showToast(`Menu "${menuData.name}" berhasil disimpan`)
   }
 
   const handleDeleteMenu = (menuId) => {
     setMenus((prev) => prev.filter((m) => m.id !== menuId))
+    void deleteProductFromSupabase(menuId)
     showToast('Menu berhasil dihapus')
   }
 
   const handleToggleMenuSoldOut = (menuId) => {
+    const target = menus.find((m) => m.id === menuId)
+    const nextSoldOut = target ? !target.soldOut : true
     setMenus((prev) =>
-      prev.map((m) => (m.id === menuId ? { ...m, soldOut: !m.soldOut } : m)),
+      prev.map((m) => (m.id === menuId ? { ...m, soldOut: nextSoldOut } : m)),
     )
+    void updateProductSoldOutInSupabase(menuId, nextSoldOut)
   }
 
   // Admin Topping CRUD Actions
@@ -324,20 +385,25 @@ export default function App() {
       }
       return [...prev, toppingData]
     })
+    void upsertToppingToSupabase(toppingData)
     showToast(`Topping "${toppingData.name}" berhasil disimpan`)
   }
 
   const handleDeleteTopping = (toppingId) => {
     setToppings((prev) => prev.filter((t) => t.id !== toppingId))
+    void deleteToppingFromSupabase(toppingId)
     showToast('Topping berhasil dihapus')
   }
 
   const handleToggleToppingAvailable = (toppingId) => {
+    const target = toppings.find((t) => t.id === toppingId)
+    const nextAvailable = target ? target.available === false : true
     setToppings((prev) =>
       prev.map((t) =>
-        t.id === toppingId ? { ...t, available: t.available === false } : t,
+        t.id === toppingId ? { ...t, available: nextAvailable } : t,
       ),
     )
+    void updateToppingAvailableInSupabase(toppingId, nextAvailable)
   }
 
   const handleResetSeedData = () => {
@@ -347,6 +413,7 @@ export default function App() {
     setOrders(INITIAL_ORDERS)
     setStampsMap(migrateStamps(INITIAL_STAMPS))
     setRecentReceipts(INITIAL_RECENT_RECEIPTS)
+    void reseedAllInSupabase()
     showToast('Data berhasil dikembalikan ke pengaturan awal')
   }
 
