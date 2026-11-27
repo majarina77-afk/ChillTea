@@ -250,7 +250,7 @@ export default function App() {
       prev.map((order) => (order.id === orderId ? updatedOrder : order)),
     )
 
-    void updateOrderStatusInSupabase(orderId, updatedOrder.status, updatedOrder.stampsAwarded)
+    void updateOrderStatusInSupabase(orderId, updatedOrder.status)
     void sendWebhookNotification(webhookConfig, 'order.status_updated', updatedOrder)
 
     if (shouldAward && phone && cups > 0) {
@@ -328,8 +328,9 @@ export default function App() {
   }
 
   const handleDeleteVoucher = (voucherId) => {
+    const target = vouchers.find((v) => v.id === voucherId)
     setVouchers((prev) => prev.filter((v) => v.id !== voucherId))
-    void deleteVoucherFromSupabase(voucherId)
+    void deleteVoucherFromSupabase(target?.code || voucherId)
     showToast('Voucher berhasil dihapus')
   }
 
@@ -339,7 +340,7 @@ export default function App() {
     setVouchers((prev) =>
       prev.map((v) => (v.id === voucherId ? { ...v, active: nextActive } : v)),
     )
-    void updateVoucherActiveInSupabase(voucherId, nextActive)
+    void updateVoucherActiveInSupabase(target?.code || voucherId, nextActive)
   }
 
   const handleDeleteOrder = (orderId) => {

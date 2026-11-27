@@ -5,9 +5,28 @@ import {
   INITIAL_VOUCHERS,
 } from '../data/seedData'
 
+// --- Helpers ---
+
+function isImageUrl(val) {
+  return typeof val === 'string' && /^(https?:\/\/|\/|data:)/i.test(val.trim())
+}
+
+function buildVoucherDescription(type, value, minOrder) {
+  const formattedVal =
+    type === 'percent'
+      ? `${value}%`
+      : `Rp${Number(value || 0).toLocaleString('id-ID')}`
+  const base = type === 'percent' ? `Diskon ${formattedVal}` : `Potongan langsung ${formattedVal}`
+  return minOrder > 0
+    ? `${base} min. belanja Rp${Number(minOrder).toLocaleString('id-ID')}`
+    : `${base} tanpa minimal belanja`
+}
+
 // --- Row <-> App Model Mappers ---
 
 export function rowToMenu(row) {
+  const rawImage = row.image ?? row.image_url ?? ''
+  const hasUrl = isImageUrl(rawImage)
   return {
     id: row.id,
     name: row.name,
@@ -15,9 +34,9 @@ export function rowToMenu(row) {
     price: Number(row.price) || 0,
     description: row.description || '',
     badge: row.badge || '',
-    soldOut: Boolean(row.sold_out ?? row.soldOut ?? false),
-    visualTheme: row.visual_theme ?? row.visualTheme ?? 'matcha',
-    imageUrl: row.image_url ?? row.imageUrl ?? '',
+    soldOut: row.is_available === false || Boolean(row.sold_out),
+    visualTheme: hasUrl ? 'matcha' : (rawImage || 'matcha'),
+    imageUrl: hasUrl ? rawImage : '',
   }
 }
 
@@ -29,9 +48,8 @@ export function menuToRow(menu) {
     price: Number(menu.price) || 0,
     description: menu.description || '',
     badge: menu.badge || '',
-    sold_out: Boolean(menu.soldOut),
-    visual_theme: menu.visualTheme || 'matcha',
-    image_url: menu.imageUrl || '',
+    image: menu.imageUrl?.trim() ? menu.imageUrl.trim() : (menu.visualTheme || 'matcha'),
+    is_available: !menu.soldOut,
   }
 }
 
@@ -40,7 +58,7 @@ export function rowToTopping(row) {
     id: row.id,
     name: row.name,
     price: Number(row.price) || 0,
-    available: row.available !== false,
+    available: (row.is_available ?? row.available) !== false,
   }
 }
 
@@ -49,33 +67,34 @@ export function toppingToRow(topping) {
     id: topping.id,
     name: topping.name,
     price: Number(topping.price) || 0,
-    available: topping.available !== false,
+    is_available: topping.available !== false,
   }
 }
 
 export function rowToVoucher(row) {
+  const code = String(row.code || '').toUpperCase()
+  const type = (row.discount_type ?? row.type) === 'fixed' ? 'fixed' : 'percent'
+  const value = Number(row.discount_value ?? row.value ?? 0)
+  const minOrder = Number(row.min_purchase ?? row.min_order ?? 0)
   return {
-    id: row.id,
-    code: String(row.code || '').toUpperCase(),
-    type: row.type === 'fixed' ? 'fixed' : 'percent',
-    value: Number(row.value) || 0,
-    maxDiscount: Number(row.max_discount ?? row.maxDiscount ?? 0),
-    minOrder: Number(row.min_order ?? row.minOrder ?? 0),
-    description: row.description || '',
-    active: row.active !== false,
+    id: row.id || code,
+    code,
+    type,
+    value,
+    maxDiscount: Number(row.max_discount ?? 0),
+    minOrder,
+    description: row.description || buildVoucherDescription(type, value, minOrder),
+    active: (row.is_active ?? row.active) !== false,
   }
 }
 
 export function voucherToRow(voucher) {
   return {
-    id: voucher.id,
     code: String(voucher.code || '').toUpperCase(),
-    type: voucher.type === 'fixed' ? 'fixed' : 'percent',
-    value: Number(voucher.value) || 0,
-    max_discount: Number(voucher.maxDiscount) || 0,
-    min_order: Number(voucher.minOrder) || 0,
-    description: voucher.description || '',
-    active: voucher.active !== false,
+    discount_type: voucher.type === 'fixed' ? 'fixed' : 'percent',
+    discount_value: Number(voucher.value) || 0,
+    min_purchase: Number(voucher.minOrder) || 0,
+    is_active: voucher.active !== false,
   }
 }
 
@@ -88,42 +107,46 @@ export function rowToOrder(row) {
       parsedItems = []
     }
   }
+  const subtotal = Number(row.subtotal) || 0
+  const discount = Number(row.discount) || 0
+  const total = Number(row.total) || 0
+  const deliveryFee = Math.max(0, total - Math.max(0, subtotal - discount))
+
   return {
     id: row.id,
-    receiptNumber: row.receipt_number ?? row.receiptNumber ?? '',
-    customerName: row.customer_name ?? row.customerName ?? '',
-    customerPhone: row.customer_phone ?? row.customerPhone ?? '',
-    orderType: row.order_type ?? row.orderType ?? 'Pickup',
-    deliveryAddress: row.delivery_address ?? row.deliveryAddress ?? '',
+    receiptNumber: String(row.id || '').startsWith('#CT-')
+      ? row.id
+      : (row.receipt_number ?? row.id),
+    customerName: row.customer_name ?? '',
+    customerPhone: row.customer_phone ?? '',
+    orderType: row.order_type ?? 'Pickup',
+    deliveryAddress: row.notes ?? row.delivery_address ?? '',
     status: row.status || 'Menunggu Konfirmasi',
-    createdAt: row.created_at ?? row.createdAt ?? new Date().toISOString(),
+    createdAt: row.created_at ?? new Date().toISOString(),
     items: Array.isArray(parsedItems) ? parsedItems : [],
-    subtotal: Number(row.subtotal) || 0,
-    discount: Number(row.discount) || 0,
-    voucherCode: row.voucher_code ?? row.voucherCode ?? '',
-    deliveryFee: Number(row.delivery_fee ?? row.deliveryFee ?? 0),
-    total: Number(row.total) || 0,
-    stampsAwarded: Boolean(row.stamps_awarded ?? row.stampsAwarded ?? false),
+    subtotal,
+    discount,
+    voucherCode: row.voucher_code ?? '',
+    deliveryFee,
+    total,
+    stampsAwarded: row.status === 'Selesai',
   }
 }
 
 export function orderToRow(order) {
   return {
-    id: order.id,
-    receipt_number: order.receiptNumber,
+    id: order.receiptNumber || order.id,
     customer_name: order.customerName,
     customer_phone: order.customerPhone,
     order_type: order.orderType,
-    delivery_address: order.deliveryAddress || '',
+    notes: order.deliveryAddress || '',
     status: order.status,
-    created_at: order.createdAt,
     items: order.items || [],
     subtotal: Number(order.subtotal) || 0,
     discount: Number(order.discount) || 0,
     voucher_code: order.voucherCode || '',
-    delivery_fee: Number(order.deliveryFee) || 0,
     total: Number(order.total) || 0,
-    stamps_awarded: Boolean(order.stampsAwarded),
+    created_at: order.createdAt,
   }
 }
 
@@ -144,7 +167,7 @@ async function fetchOrSeedTable(tableName, seedItems, toRow, fromRow) {
     if (!insertError && Array.isArray(inserted)) {
       return { ok: true, seeded: true, data: inserted.map(fromRow) }
     }
-    return { ok: true, seeded: false, data: seedItems }
+    return { ok: false, error: insertError, data: null }
   }
   return { ok: true, seeded: false, data: (data || []).map(fromRow) }
 }
@@ -208,7 +231,10 @@ export async function deleteProductFromSupabase(menuId) {
 export async function updateProductSoldOutInSupabase(menuId, soldOut) {
   if (!supabase) return { ok: false }
   try {
-    const { error } = await supabase.from('products').update({ sold_out: soldOut }).eq('id', menuId)
+    const { error } = await supabase
+      .from('products')
+      .update({ is_available: !soldOut })
+      .eq('id', menuId)
     return { ok: !error, error }
   } catch (error) {
     return { ok: false, error }
@@ -240,7 +266,10 @@ export async function deleteToppingFromSupabase(toppingId) {
 export async function updateToppingAvailableInSupabase(toppingId, available) {
   if (!supabase) return { ok: false }
   try {
-    const { error } = await supabase.from('toppings').update({ available }).eq('id', toppingId)
+    const { error } = await supabase
+      .from('toppings')
+      .update({ is_available: available })
+      .eq('id', toppingId)
     return { ok: !error, error }
   } catch (error) {
     return { ok: false, error }
@@ -252,27 +281,30 @@ export async function upsertVoucherToSupabase(voucher) {
   try {
     const { error } = await supabase
       .from('vouchers')
-      .upsert(voucherToRow(voucher), { onConflict: 'id' })
+      .upsert(voucherToRow(voucher), { onConflict: 'code' })
     return { ok: !error, error }
   } catch (error) {
     return { ok: false, error }
   }
 }
 
-export async function deleteVoucherFromSupabase(voucherId) {
+export async function deleteVoucherFromSupabase(voucherCode) {
   if (!supabase) return { ok: false }
   try {
-    const { error } = await supabase.from('vouchers').delete().eq('id', voucherId)
+    const { error } = await supabase.from('vouchers').delete().eq('code', voucherCode)
     return { ok: !error, error }
   } catch (error) {
     return { ok: false, error }
   }
 }
 
-export async function updateVoucherActiveInSupabase(voucherId, active) {
+export async function updateVoucherActiveInSupabase(voucherCode, active) {
   if (!supabase) return { ok: false }
   try {
-    const { error } = await supabase.from('vouchers').update({ active }).eq('id', voucherId)
+    const { error } = await supabase
+      .from('vouchers')
+      .update({ is_active: active })
+      .eq('code', voucherCode)
     return { ok: !error, error }
   } catch (error) {
     return { ok: false, error }
@@ -289,12 +321,12 @@ export async function createOrderInSupabase(order) {
   }
 }
 
-export async function updateOrderStatusInSupabase(orderId, status, stampsAwarded) {
+export async function updateOrderStatusInSupabase(orderId, status) {
   if (!supabase) return { ok: false }
   try {
     const { error } = await supabase
       .from('orders')
-      .update({ status, stamps_awarded: stampsAwarded })
+      .update({ status })
       .eq('id', orderId)
     return { ok: !error, error }
   } catch (error) {
@@ -318,7 +350,7 @@ export async function reseedAllInSupabase() {
     await Promise.all([
       supabase.from('products').upsert(INITIAL_MENUS.map(menuToRow), { onConflict: 'id' }),
       supabase.from('toppings').upsert(INITIAL_TOPPINGS.map(toppingToRow), { onConflict: 'id' }),
-      supabase.from('vouchers').upsert(INITIAL_VOUCHERS.map(voucherToRow), { onConflict: 'id' }),
+      supabase.from('vouchers').upsert(INITIAL_VOUCHERS.map(voucherToRow), { onConflict: 'code' }),
     ])
     return { ok: true }
   } catch (error) {
